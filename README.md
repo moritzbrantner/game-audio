@@ -29,6 +29,17 @@ Persistence of volume/mute stays in the [`settings`](https://github.com/moritzbr
 repository: implement its `AudioSettingsAdapter` with `Command = game_audio::AudioSettingsCommand`
 and pass the commands to `Director::apply_settings_command`. This crate stores nothing.
 
+## Spatial input contract
+
+Pass positions and fade distances in the same world units. The right axis can
+have any finite nonzero length. Inside the near radius, pan narrows linearly to
+centre. Invalid positions silence and centre the source. A zero or non-finite
+right axis centres it while preserving distance gain. The same calculation runs
+on initial playback and when a listener or entity moves.
+
+Extend `crates/game-audio/tests/spatial.rs` with known directions and fade
+fractions to check a new spatial case without an audio device.
+
 ## Manifest
 
 ```json
