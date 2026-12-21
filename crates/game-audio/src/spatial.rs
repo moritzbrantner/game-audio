@@ -22,7 +22,9 @@ pub fn distance_gain(distance: f32, attenuation: &Attenuation) -> f32 {
         min_distance,
         max_distance,
     } = *attenuation;
-    if distance <= min_distance {
+    if !distance.is_finite() {
+        0.0
+    } else if distance <= min_distance {
         1.0
     } else if distance >= max_distance {
         0.0
@@ -37,38 +39,32 @@ pub fn distance_gain(distance: f32, attenuation: &Attenuation) -> f32 {
 ///
 /// Backends apply it with an equal-power law (kira `Panning`, Web Audio `StereoPannerNode`).
 pub fn stereo_pan(listener: &Listener, source: [f32; 3], attenuation: &Attenuation) -> f32 {
-    let offset = sub(source, listener.position);
-    let distance = length(offset);
-    let right_len = length(listener.right);
-    if distance <= f32::EPSILON || right_len <= f32::EPSILON {
-        return 0.0;
-    }
-    let cosine = dot(offset, listener.right) / (distance * right_len);
-    let near = if attenuation.min_distance > 0.0 {
-        (distance / attenuation.min_distance).min(1.0)
-    } else {
-        1.0
-    };
-    (cosine * near).clamp(-1.0, 1.0)
+    spatialize(listener, source, attenuation).1
 }
 
-/// `(gain, pan)` for a source at `source`.
+/// Computes gain and pan together. Invalid positions are silent and centred.
+/// A missing or non-finite right axis disables only the directional effect.
 pub fn spatialize(listener: &Listener, source: [f32; 3], attenuation: &Attenuation) -> (f32, f32) {
-    let distance = length(sub(source, listener.position));
-    (
-        distance_gain(distance, attenuation),
-        stereo_pan(listener, source, attenuation),
-    )
+    // Widen before subtracting because opposite finite positions can be
+    // farther apart than f32::MAX. Every squared f32 displacement fits f64.
+    let offset = std::array::from_fn(|i| f64::from(source[i]) - f64::from(listener.position[i]));
+    let distance = dot(offset, offset).sqrt();
+    if !distance.is_finite() {
+        return (0.0, 0.0);
+    }
+    let gain = distance_gain(distance as f32, attenuation);
+    let right = listener.right.map(f64::from);
+    let right_len = dot(right, right).sqrt();
+    if distance == 0.0 || right_len == 0.0 || !right_len.is_finite() {
+        return (gain, 0.0);
+    }
+    // Dividing by the near radius inside it applies the linear narrowing
+    // without first dividing by a tiny distance and multiplying it back in.
+    let radius = distance.max(f64::from(attenuation.min_distance));
+    let pan = dot(offset, right) / (radius * right_len);
+    (gain, pan.clamp(-1.0, 1.0) as f32)
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn length(a: [f32; 3]) -> f32 {
-    dot(a, a).sqrt()
 }
