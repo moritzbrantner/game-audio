@@ -348,6 +348,10 @@ function __wbg_get_imports() {
             const ret = arg0.cancelScheduledValues(arg1);
             return ret;
         }, arguments); },
+        __wbg_close_33e5787d793c032b: function() { return handleError(function (arg0) {
+            const ret = arg0.close();
+            return ret;
+        }, arguments); },
         __wbg_connect_744eb2f8329488e7: function() { return handleError(function (arg0, arg1) {
             const ret = arg0.connect(arg1);
             return ret;
@@ -617,12 +621,12 @@ function __wbg_get_imports() {
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 84, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_865);
+            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_869);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 26, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_346);
+            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_347);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
@@ -651,14 +655,14 @@ function __wbg_get_imports() {
 }
 
 const lAudioContext = (typeof AudioContext !== 'undefined' ? AudioContext : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : undefined));
-function __wasm_bindgen_func_elem_346(arg0, arg1) {
-    wasm.__wasm_bindgen_func_elem_346(arg0, arg1);
+function __wasm_bindgen_func_elem_347(arg0, arg1) {
+    wasm.__wasm_bindgen_func_elem_347(arg0, arg1);
 }
 
-function __wasm_bindgen_func_elem_865(arg0, arg1, arg2) {
+function __wasm_bindgen_func_elem_869(arg0, arg1, arg2) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-        wasm.__wasm_bindgen_func_elem_865(retptr, arg0, arg1, arg2);
+        wasm.__wasm_bindgen_func_elem_869(retptr, arg0, arg1, arg2);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         if (r1) {
