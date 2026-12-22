@@ -121,7 +121,8 @@ audio.pump(); // once per frame
 ```
 
 The glue unlocks the `AudioContext` on the first pointer/key/touch gesture, suspends while
-`document.hidden`, and never throws into the game loop. Without Web Audio, or if the wasm fails
+`document.hidden`, and never throws into the game loop. Cues triggered before that gesture are
+dropped rather than played late, and `dispose()` closes the `AudioContext`. Without Web Audio, or if the wasm fails
 to load, every call is a no-op and `audio.state()` is `"unavailable"`, so visual feedback is
 unaffected. Mixing runs on the browser's audio thread (no `ScriptProcessorNode`, no
 `SharedArrayBuffer`), so it works on GitHub Pages without COOP/COEP.
