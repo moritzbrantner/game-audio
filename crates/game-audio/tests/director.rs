@@ -444,6 +444,25 @@ fn manifest_json_round_trip_and_validation() {
 }
 
 #[test]
+fn pitch_jitter_that_can_stop_playback_is_rejected() {
+    // A rate of `1 - pitch_jitter` at or below 0 never reaches the end of the clip.
+    let with_jitter = |pitch_jitter: f32| {
+        SoundManifest::from_json(&format!(
+            r#"{{
+                "clips": [{{ "id": "a", "source": {{ "url": "a.ogg" }} }}],
+                "cues": [{{ "kind": "hit", "clips": ["a"], "pitch_jitter": {pitch_jitter} }}]
+            }}"#
+        ))
+    };
+    for jitter in [0.0, 0.1, 0.5] {
+        assert!(with_jitter(jitter).is_ok(), "{jitter}");
+    }
+    for jitter in [1.0, 1.5, -0.1] {
+        assert!(with_jitter(jitter).is_err(), "{jitter}");
+    }
+}
+
+#[test]
 fn cue_event_deserializes_from_presentation_cue_shape() {
     let event: CueEvent = serde_json::from_str(
         r#"{ "key": "strike:player:1:42:monster:3", "kind": "hit", "entity": 3, "position": [100, 0, 0] }"#,

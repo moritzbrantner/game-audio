@@ -82,7 +82,8 @@ pub struct CueSpec {
     pub cooldown_ms: u32,
     #[serde(default)]
     pub gain_db: f32,
-    /// Playback rate is `1 ± pitch_jitter` (uniform, seeded).
+    /// Playback rate is `1 ± pitch_jitter` (uniform, seeded). At least 0 and below 1: a rate of 0
+    /// would never finish the clip.
     #[serde(default)]
     pub pitch_jitter: f32,
     /// Positional cues get distance fade and stereo pan; others play centred at full gain.
@@ -141,6 +142,7 @@ pub enum ManifestError {
     UnknownClip { cue: String, clip: String },
     EmptyCue(String),
     ZeroVoices(String),
+    InvalidPitchJitter(String),
     InvalidAttenuation,
     InvalidTone(String),
 }
@@ -156,6 +158,9 @@ impl fmt::Display for ManifestError {
             }
             Self::EmptyCue(kind) => write!(f, "cue `{kind}` has no clips"),
             Self::ZeroVoices(kind) => write!(f, "cue `{kind}` has max_voices 0"),
+            Self::InvalidPitchJitter(kind) => {
+                write!(f, "cue `{kind}` needs 0 <= pitch_jitter < 1")
+            }
             Self::InvalidAttenuation => {
                 write!(f, "attenuation needs 0 <= min_distance < max_distance")
             }
@@ -203,6 +208,9 @@ impl SoundManifest {
             }
             if cue.max_voices == 0 {
                 return Err(ManifestError::ZeroVoices(cue.kind.clone()));
+            }
+            if !(0.0..1.0).contains(&cue.pitch_jitter) {
+                return Err(ManifestError::InvalidPitchJitter(cue.kind.clone()));
             }
             if let Some(clip) = cue.clips.iter().find(|clip| !clips.contains(clip.as_str())) {
                 return Err(ManifestError::UnknownClip {
