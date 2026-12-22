@@ -63,6 +63,20 @@ struct Inner {
     errors: Rc<RefCell<Vec<String>>>,
     base_url: String,
     hidden: bool,
+    /// A user gesture asked the context to run. `resume` settles later, so the gesture's own
+    /// sounds start while the context still reports suspended.
+    unlocked: bool,
+}
+
+/// A page can hold only a few contexts and a dropped one keeps rendering, so close it. The
+/// `ended` callbacks are freed with the voices and must not fire afterwards.
+impl Drop for Inner {
+    fn drop(&mut self) {
+        for voice in self.voices.values() {
+            scheduled(&voice.source).set_onended(None);
+        }
+        let _ = self.context.close();
+    }
 }
 
 pub struct WebAudioBackend {
@@ -91,9 +105,10 @@ impl WebAudioBackend {
 
     /// Call from a user gesture (pointer/key) so the browser allows playback.
     pub fn unlock(&mut self) {
-        if let Some(inner) = &self.inner
+        if let Some(inner) = &mut self.inner
             && !inner.hidden
         {
+            inner.unlocked = true;
             let _ = inner.context.resume();
         }
     }
@@ -139,6 +154,7 @@ impl Inner {
             errors: Rc::default(),
             base_url,
             hidden: false,
+            unlocked: false,
         })
     }
 
@@ -201,6 +217,11 @@ impl Inner {
         pan: f32,
         rate: f32,
     ) -> Result<(), JsValue> {
+        // Time stands still in a locked context: everything started in it would play at once
+        // on the first gesture, long after its cue.
+        if !self.unlocked && self.context.state() != AudioContextState::Running {
+            return Err(JsValue::from_str("waiting for a user gesture"));
+        }
         let Some(buffer) = self.clips.borrow().get(&clip).cloned() else {
             return Err(JsValue::from_str("clip not loaded"));
         };
