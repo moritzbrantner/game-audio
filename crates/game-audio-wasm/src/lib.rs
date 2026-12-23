@@ -108,7 +108,14 @@ mod bindings {
             Ok(())
         }
 
-        /// Session replace / seek / reconnect. Seen cue keys are kept.
+        /// Fades out the voice started with this cue key; the way to end a loop.
+        #[wasm_bindgen(js_name = stopKey)]
+        pub fn stop_key(&mut self, key: &str) {
+            self.director.stop_key(key);
+            self.pump();
+        }
+
+        /// Session replace / seek / reconnect: stops one-shots, keeps loops and seen cue keys.
         pub fn reset(&mut self) {
             self.director.reset();
             self.pump();
@@ -119,7 +126,8 @@ mod bindings {
             self.director.forget_cue_keys();
         }
 
-        /// `{ master, effects, ui, muted }`, volumes in 0..=1; missing fields default.
+        /// `{ master, effects, ui, ambience, music, muted }`, volumes in 0..=1; missing
+        /// fields default.
         #[wasm_bindgen(js_name = applySettings)]
         pub fn apply_settings(&mut self, settings: JsValue) -> Result<(), JsError> {
             let settings: AudioSettings = serde_wasm_bindgen::from_value(settings)?;

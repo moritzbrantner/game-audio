@@ -21,6 +21,7 @@
       <button data-cue="combat.hit" data-x="11">Hit (far right)</button>
       <button data-cue="player.hurt">Hurt</button>
       <button id="replay">Replay last key</button>
+      <button id="surf">Toggle surf loop</button>
       <button id="mute">Toggle mute</button>
     </div>
     <output id="log">loading…</output>
@@ -34,11 +35,13 @@
           { id: "hit-a", source: { tone: { frequency_hz: 220, end_frequency_hz: 140, duration_ms: 140, waveform: "saw" } } },
           { id: "hit-b", source: { tone: { frequency_hz: 247, end_frequency_hz: 150, duration_ms: 140, waveform: "saw" } } },
           { id: "hurt", source: { tone: { frequency_hz: 660, end_frequency_hz: 220, duration_ms: 300, waveform: "triangle" } } },
+          { id: "surf", source: { tone: { frequency_hz: 1, duration_ms: 400, waveform: "noise", amplitude: 0.15 } } },
         ],
         cues: [
           { kind: "ui.click", clips: ["click"], bus: "ui", priority: 90 },
           { kind: "combat.hit", clips: ["hit-a", "hit-b"], priority: 70, max_voices: 3, cooldown_ms: 60, pitch_jitter: 0.06, spatial: true },
           { kind: "player.hurt", clips: ["hurt"], priority: 80, max_voices: 1 },
+          { kind: "bed.surf", clips: ["surf"], bus: "ambience", loop: true, fade_ms: 1000 },
         ],
       };
 
@@ -58,6 +61,11 @@
         });
       }
       document.getElementById("replay").addEventListener("click", () => last && show(`replay ${last.key} -> ${audio.trigger(last)}`));
+      document.getElementById("surf").addEventListener("click", () => {
+        const outcome = audio.trigger({ key: "bed:surf", kind: "bed.surf" });
+        if (outcome === "duplicate") audio.stopKey("bed:surf");
+        show(`surf loop: ${outcome === "duplicate" ? "stopping" : outcome}`);
+      });
       document.getElementById("mute").addEventListener("click", () => {
         muted = !muted;
         audio.applySettings({ muted });

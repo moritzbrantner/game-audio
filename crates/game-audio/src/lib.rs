@@ -39,7 +39,7 @@ pub use backend::web::{AudioState, WebAudioBackend};
 
 use serde::{Deserialize, Serialize};
 
-/// A mixer bus. `Effects` and `Ui` both feed `Master`.
+/// A mixer bus. Every other bus feeds `Master`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Bus {
@@ -47,10 +47,18 @@ pub enum Bus {
     #[default]
     Effects,
     Ui,
+    Ambience,
+    Music,
 }
 
 impl Bus {
-    pub const ALL: [Bus; 3] = [Bus::Master, Bus::Effects, Bus::Ui];
+    pub const ALL: [Bus; 5] = [
+        Bus::Master,
+        Bus::Effects,
+        Bus::Ui,
+        Bus::Ambience,
+        Bus::Music,
+    ];
 }
 
 /// Index of a clip in the manifest's `clips` list.

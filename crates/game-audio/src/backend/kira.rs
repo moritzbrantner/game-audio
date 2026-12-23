@@ -1,7 +1,7 @@
 //! Native backend: kira on cpal.
 //!
-//! Buses are kira sub-tracks: `master` is a sub-track of kira's main track, `effects` and
-//! `ui` are children of `master`. `Suspend` pauses `master`.
+//! Buses are kira sub-tracks: `master` is a sub-track of kira's main track, every other bus
+//! is a child of `master`. `Suspend` pauses `master`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -51,6 +51,8 @@ pub struct KiraBackend {
     voices: HashMap<VoiceId, StaticSoundHandle>,
     effects: TrackHandle,
     ui: TrackHandle,
+    ambience: TrackHandle,
+    music: TrackHandle,
     master: TrackHandle,
     _manager: AudioManager<DefaultBackend>,
     clips: HashMap<ClipId, StaticSoundData>,
@@ -77,10 +79,14 @@ impl KiraBackend {
         let mut master = manager.add_sub_track(TrackBuilder::new()).map_err(tracks)?;
         let effects = master.add_sub_track(TrackBuilder::new()).map_err(tracks)?;
         let ui = master.add_sub_track(TrackBuilder::new()).map_err(tracks)?;
+        let ambience = master.add_sub_track(TrackBuilder::new()).map_err(tracks)?;
+        let music = master.add_sub_track(TrackBuilder::new()).map_err(tracks)?;
         Ok(Self {
             voices: HashMap::new(),
             effects,
             ui,
+            ambience,
+            music,
             master,
             _manager: manager,
             clips: HashMap::new(),
@@ -118,6 +124,8 @@ impl KiraBackend {
             Bus::Master => &mut self.master,
             Bus::Effects => &mut self.effects,
             Bus::Ui => &mut self.ui,
+            Bus::Ambience => &mut self.ambience,
+            Bus::Music => &mut self.music,
         }
     }
 
@@ -176,15 +184,19 @@ impl Backend for KiraBackend {
                 gain,
                 pan,
                 rate,
+                looping,
             } => {
                 let Some(data) = self.clips.get(&clip) else {
                     self.finished.push(voice);
                     return;
                 };
-                let data = data
+                let mut data = data
                     .volume(decibels(gain))
                     .panning(Panning(pan))
                     .playback_rate(PlaybackRate(f64::from(rate)));
+                if looping {
+                    data = data.loop_region(..);
+                }
                 match self.track(bus).play(data) {
                     Ok(handle) => {
                         self.voices.insert(voice, handle);
