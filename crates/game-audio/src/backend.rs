@@ -26,6 +26,8 @@ pub enum Command {
         gain: f32,
         pan: f32,
         rate: f32,
+        /// Repeat the clip until a `Stop`.
+        looping: bool,
     },
     /// A moving source or listener changed the voice's gain/pan.
     Update {

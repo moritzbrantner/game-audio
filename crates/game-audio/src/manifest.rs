@@ -18,7 +18,8 @@ use crate::tone::Tone;
 ///   "cues": [
 ///     { "kind": "combat.hit", "clips": ["hit-1"], "priority": 80, "max_voices": 4,
 ///       "cooldown_ms": 40, "gain_db": -3, "pitch_jitter": 0.05, "spatial": true },
-///     { "kind": "ui.click", "clips": ["beep"], "bus": "ui" }
+///     { "kind": "ui.click", "clips": ["beep"], "bus": "ui" },
+///     { "kind": "park.murmur", "clips": ["beep"], "bus": "ambience", "loop": true, "fade_ms": 800 }
 ///   ]
 /// }
 /// ```
@@ -89,6 +90,13 @@ pub struct CueSpec {
     /// Positional cues get distance fade and stereo pan; others play centred at full gain.
     #[serde(default)]
     pub spatial: bool,
+    /// Repeats the clip until [`crate::Director::stop_key`] or
+    /// [`crate::Director::stop_entity`].
+    #[serde(default, rename = "loop")]
+    pub looping: bool,
+    /// Fade-out of a stopped looping cue. One-shots use [`crate::DirectorConfig::stop_fade_ms`].
+    #[serde(default = "default_fade_ms")]
+    pub fade_ms: u32,
 }
 
 fn default_priority() -> u8 {
@@ -97,6 +105,10 @@ fn default_priority() -> u8 {
 
 fn default_max_voices() -> u8 {
     4
+}
+
+fn default_fade_ms() -> u32 {
+    500
 }
 
 impl CueSpec {
@@ -113,6 +125,8 @@ impl CueSpec {
             gain_db: 0.0,
             pitch_jitter: 0.0,
             spatial: false,
+            looping: false,
+            fade_ms: default_fade_ms(),
         }
     }
 }

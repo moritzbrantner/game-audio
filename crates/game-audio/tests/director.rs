@@ -1,3 +1,4 @@
+use game_audio::settings::SettingValue;
 use game_audio::{
     Attenuation, AudioSettings, AudioSettingsCommand, Bus, ClipId, ClipSource, ClipSpec, Command,
     CueEvent, CueSpec, Director, DirectorConfig, EntityId, Listener, RecordingBackend,
@@ -314,7 +315,7 @@ fn bus_volumes_and_mute_map_to_bus_gains() {
         master: 0.5,
         effects: 1.0,
         ui: 0.2,
-        muted: false,
+        ..AudioSettings::default()
     });
     director.pump(&mut backend);
     let gains: Vec<_> = backend
@@ -349,6 +350,161 @@ fn bus_volumes_and_mute_map_to_bus_gains() {
             gain: 0.25,
             ..
         }]
+    ));
+}
+
+#[test]
+fn ambience_and_music_volumes_come_from_settings_and_setting_ids() {
+    let (mut director, mut backend) = setup(vec![cue("hit", 50, 4)], 8);
+    let bus_gain = |bus, gain| Command::SetBusGain {
+        bus,
+        gain,
+        fade_ms: DirectorConfig::default().bus_fade_ms,
+    };
+    director.apply_settings(AudioSettings {
+        ambience: 0.5,
+        music: 0.0,
+        ..AudioSettings::default()
+    });
+    director.pump(&mut backend);
+    assert_eq!(
+        backend.take(),
+        [bus_gain(Bus::Ambience, 0.25), bus_gain(Bus::Music, 0.0)]
+    );
+    for (id, percent) in [("audio.ambience_volume", 100), ("audio.music_volume", 50)] {
+        let command =
+            AudioSettingsCommand::from_setting(id, SettingValue::Integer(percent)).unwrap();
+        director.apply_settings_command(command);
+    }
+    director.pump(&mut backend);
+    assert_eq!(
+        backend.take(),
+        [bus_gain(Bus::Ambience, 1.0), bus_gain(Bus::Music, 0.25)]
+    );
+}
+
+fn bed(kind: &str, priority: u8) -> CueSpec {
+    CueSpec {
+        bus: Bus::Ambience,
+        looping: true,
+        fade_ms: 800,
+        ..cue(kind, priority, 4)
+    }
+}
+
+#[test]
+fn a_loop_plays_until_its_key_is_stopped() {
+    let (mut director, mut backend) = setup(vec![bed("murmur", 50)], 8);
+    let murmur = CueEvent::new("bed:park", "murmur");
+    let (voice, _) = started(director.trigger(&murmur, 0.0));
+    director.pump(&mut backend);
+    assert!(matches!(
+        backend.take()[..],
+        [Command::Start {
+            bus: Bus::Ambience,
+            looping: true,
+            ..
+        }]
+    ));
+    // The key is the handle: no second loop while it plays, whatever happens to key memory.
+    director.forget_cue_keys();
+    assert_eq!(director.trigger(&murmur, 1.0), TriggerOutcome::Duplicate);
+
+    director.stop_key("");
+    director.stop_key("other");
+    director.stop_key("bed:park");
+    director.stop_key("bed:park");
+    director.pump(&mut backend);
+    assert_eq!(
+        backend.take(),
+        [Command::Stop {
+            voice,
+            fade_ms: 800
+        }]
+    );
+    assert_eq!(director.active_voices(), 0);
+    started(director.trigger(&murmur, 2.0));
+}
+
+#[test]
+fn stop_entity_fades_out_its_loop() {
+    let (mut director, mut backend) = setup(vec![bed("habitat", 50)], 8);
+    let (voice, _) =
+        started(director.trigger(&CueEvent::new("bed:lions", "habitat").on(EntityId(3)), 0.0));
+    director.pump(&mut backend);
+    backend.take();
+    director.stop_entity(EntityId(3));
+    director.pump(&mut backend);
+    assert_eq!(
+        backend.take(),
+        [Command::Stop {
+            voice,
+            fade_ms: 800
+        }]
+    );
+}
+
+#[test]
+fn loops_survive_suspend_and_reset() {
+    let (mut director, mut backend) = setup(vec![bed("murmur", 50), cue("hit", 50, 4)], 8);
+    let murmur = CueEvent::new("bed:park", "murmur");
+    started(director.trigger(&murmur, 0.0));
+    let (hit, _) = started(director.trigger(&CueEvent::new("1", "hit"), 0.0));
+    director.pump(&mut backend);
+    backend.take();
+
+    director.set_suspended(true);
+    // A loop asked for while hidden starts paused instead of being lost.
+    started(director.trigger(&CueEvent::new("bed:pond", "murmur"), 1.0));
+    director.set_suspended(false);
+    director.reset();
+    director.pump(&mut backend);
+    assert_eq!(backend.stopped(), [hit], "only the one-shot stops");
+    assert!(director.voices().all(|voice| voice.looping));
+    assert_eq!(director.active_voices(), 2);
+    assert_eq!(director.trigger(&murmur, 2.0), TriggerOutcome::Duplicate);
+}
+
+#[test]
+fn one_shots_steal_loops_only_with_a_higher_priority() {
+    let (mut director, _) = setup(
+        vec![bed("murmur", 50), cue("mid", 50, 8), cue("high", 60, 8)],
+        2,
+    );
+    let (murmur, _) = started(director.trigger(&CueEvent::new("bed", "murmur"), 0.0));
+    let (mid, _) = started(director.trigger(&CueEvent::new("1", "mid"), 1.0));
+    // The loop is older, but an equal-priority one-shot takes its peer's voice.
+    let (_, stolen) = started(director.trigger(&CueEvent::new("2", "mid"), 2.0));
+    assert_eq!(stolen, Some(mid));
+    let (_, stolen) = started(director.trigger(&CueEvent::new("3", "high"), 3.0));
+    assert_eq!(stolen, Some(murmur));
+
+    let (mut director, _) = setup(vec![bed("murmur", 50), cue("mid", 50, 8)], 1);
+    started(director.trigger(&CueEvent::new("bed", "murmur"), 0.0));
+    assert_eq!(
+        director.trigger(&CueEvent::new("1", "mid"), 1.0),
+        TriggerOutcome::Rejected
+    );
+}
+
+#[test]
+fn a_distant_spatial_loop_starts_silent_and_fades_in_on_approach() {
+    let (mut director, mut backend) = setup(
+        vec![CueSpec {
+            spatial: true,
+            ..bed("habitat", 50)
+        }],
+        8,
+    );
+    started(director.trigger(
+        &CueEvent::new("bed:lions", "habitat").at([50.0, 0.0, 0.0]),
+        0.0,
+    ));
+    director.set_listener([44.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    director.pump(&mut backend);
+    assert!(matches!(
+        backend.take()[..],
+        [Command::Start { gain: 0.0, .. }, Command::Update { gain, .. }] if (gain - 0.5).abs() < 1e-6
     ));
 }
 

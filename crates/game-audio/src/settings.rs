@@ -15,6 +15,8 @@ pub mod keys {
     pub const MASTER_VOLUME: &str = "audio.master_volume";
     pub const EFFECTS_VOLUME: &str = "audio.effects_volume";
     pub const UI_VOLUME: &str = "audio.ui_volume";
+    pub const AMBIENCE_VOLUME: &str = "audio.ambience_volume";
+    pub const MUSIC_VOLUME: &str = "audio.music_volume";
     /// Bool.
     pub const MUTED: &str = "audio.muted";
 }
@@ -26,6 +28,8 @@ pub struct AudioSettings {
     pub master: f32,
     pub effects: f32,
     pub ui: f32,
+    pub ambience: f32,
+    pub music: f32,
     pub muted: bool,
 }
 
@@ -35,6 +39,8 @@ impl Default for AudioSettings {
             master: 1.0,
             effects: 1.0,
             ui: 1.0,
+            ambience: 1.0,
+            music: 1.0,
             muted: false,
         }
     }
@@ -58,6 +64,8 @@ impl AudioSettings {
             Bus::Master => volume_to_gain(self.master),
             Bus::Effects => volume_to_gain(self.effects),
             Bus::Ui => volume_to_gain(self.ui),
+            Bus::Ambience => volume_to_gain(self.ambience),
+            Bus::Music => volume_to_gain(self.music),
         }
     }
 
@@ -68,6 +76,8 @@ impl AudioSettings {
                     Bus::Master => &mut self.master,
                     Bus::Effects => &mut self.effects,
                     Bus::Ui => &mut self.ui,
+                    Bus::Ambience => &mut self.ambience,
+                    Bus::Music => &mut self.music,
                 };
                 *slot = volume.clamp(0.0, 1.0);
             }
@@ -100,6 +110,8 @@ impl AudioSettingsCommand {
             keys::MASTER_VOLUME => Bus::Master,
             keys::EFFECTS_VOLUME => Bus::Effects,
             keys::UI_VOLUME => Bus::Ui,
+            keys::AMBIENCE_VOLUME => Bus::Ambience,
+            keys::MUSIC_VOLUME => Bus::Music,
             keys::MUTED => {
                 return match value {
                     SettingValue::Bool(muted) => Some(Self::SetMuted(muted)),
@@ -158,6 +170,7 @@ mod tests {
             effects: 1.0,
             ui: 0.0,
             muted: false,
+            ..AudioSettings::default()
         };
         assert_eq!(settings.bus_gain(Bus::Master), 0.25);
         assert_eq!(settings.bus_gain(Bus::Effects), 1.0);

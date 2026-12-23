@@ -19,6 +19,12 @@ class FakeAudio {
   setSuspended(suspended) {
     this.calls.push(["setSuspended", suspended]);
   }
+  stopKey(key) {
+    this.calls.push(["stopKey", key]);
+  }
+  applySettings(settings) {
+    this.calls.push(["applySettings", settings]);
+  }
   reset() {
     this.calls.push(["reset"]);
   }
@@ -63,12 +69,27 @@ describe("wrapGameAudio", () => {
     expect(audio.calls).toEqual([["trigger", "k", 42]]);
   });
 
+  test("stopKey and the ambience and music volumes reach the facade", () => {
+    const audio = new FakeAudio();
+    const handle = wrapGameAudio(audio, {
+      gestureTarget: new EventTarget(),
+      document: fakeDocument(),
+    });
+    handle.applySettings({ ambience: 0.5, music: 0.2 });
+    handle.stopKey("bed:park");
+    expect(audio.calls).toEqual([
+      ["applySettings", { ambience: 0.5, music: 0.2 }],
+      ["stopKey", "bed:park"],
+    ]);
+  });
+
   test("missing audio is a silent no-op", () => {
     const handle = wrapGameAudio(null, { gestureTarget: new EventTarget(), document: fakeDocument() });
     expect(handle.state()).toBe("unavailable");
     expect(handle.trigger({ key: "k", kind: "hit" })).toBe("unavailable");
     expect(handle.activeVoices()).toBe(0);
     handle.setListener([0, 0, 0], [1, 0, 0]);
+    handle.stopKey("k");
     handle.dispose();
   });
 

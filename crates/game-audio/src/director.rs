@@ -40,7 +40,8 @@ impl Default for DirectorConfig {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CueEvent {
     /// Stable identity of the gameplay event. A key is sounded at most once; empty keys
-    /// are never deduplicated.
+    /// are never deduplicated. For a looping cue the key is the loop's handle: it is a
+    /// duplicate only while that loop plays, and [`Director::stop_key`] ends it.
     pub key: String,
     /// Cue kind from the manifest.
     pub kind: String,
@@ -78,12 +79,13 @@ pub enum TriggerOutcome {
         voice: VoiceId,
         stolen: Option<VoiceId>,
     },
-    /// The cue key was already sounded (snapshot replay, resync).
+    /// The cue key was already sounded (snapshot replay, resync), or its loop is playing.
     Duplicate,
     UnknownCue,
+    /// One-shots only; a loop starts paused.
     Suspended,
     CoolingDown,
-    /// Spatial source beyond `max_distance`.
+    /// Spatial one-shot beyond `max_distance`. A loop starts silent and fades in on approach.
     Inaudible,
     /// Pool full of voices with higher priority.
     Rejected,
@@ -96,18 +98,23 @@ pub struct VoiceInfo {
     pub priority: u8,
     pub bus: Bus,
     pub entity: Option<EntityId>,
+    pub looping: bool,
     pub gain: f32,
     pub pan: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 struct Voice {
     id: VoiceId,
+    key: String,
     cue: usize,
     priority: u8,
     seq: u64,
     bus: Bus,
     entity: Option<EntityId>,
+    looping: bool,
+    /// Fade-out when stopped on request (not when stolen).
+    stop_fade_ms: u32,
     position: Option<[f32; 3]>,
     spatial: bool,
     base_gain: f32,
@@ -227,6 +234,7 @@ impl Director {
             priority: voice.priority,
             bus: voice.bus,
             entity: voice.entity,
+            looping: voice.looping,
             gain: voice.gain,
             pan: voice.pan,
         })
@@ -239,13 +247,24 @@ impl Director {
     /// Sounds a cue unless dedup, suspension, cooldown, distance or the voice pool say no.
     /// `now_ms` is any monotonic clock (e.g. `performance.now()`).
     pub fn trigger(&mut self, event: &CueEvent, now_ms: f64) -> TriggerOutcome {
-        if !event.key.is_empty() && !self.remember(&event.key) {
-            return TriggerOutcome::Duplicate;
+        let cue_index = self.cue_index.get(&event.kind).copied();
+        let looping = cue_index.is_some_and(|index| self.manifest.cues[index].looping);
+        if !event.key.is_empty() {
+            let duplicate = if looping {
+                self.voices
+                    .iter()
+                    .any(|voice| voice.looping && voice.key == event.key)
+            } else {
+                !self.remember(&event.key)
+            };
+            if duplicate {
+                return TriggerOutcome::Duplicate;
+            }
         }
-        let Some(&cue_index) = self.cue_index.get(&event.kind) else {
+        let Some(cue_index) = cue_index else {
             return TriggerOutcome::UnknownCue;
         };
-        if self.suspended {
+        if self.suspended && !looping {
             return TriggerOutcome::Suspended;
         }
         let cue = &self.manifest.cues[cue_index];
@@ -270,7 +289,7 @@ impl Director {
             }
             _ => (1.0, 0.0),
         };
-        if spatial_gain <= 0.0 {
+        if spatial_gain <= 0.0 && !looping {
             return TriggerOutcome::Inaudible;
         }
 
@@ -279,9 +298,9 @@ impl Director {
         let victim = if same_cue >= max_voices {
             self.oldest(|v| v.cue == cue_index)
         } else if self.voices.len() >= self.config.max_voices.max(1) {
-            match self.oldest_lowest_priority() {
-                Some(index) if self.voices[index].priority <= priority => Some(index),
-                _ => return TriggerOutcome::Rejected,
+            match self.stealable(priority, looping) {
+                Some(index) => Some(index),
+                None => return TriggerOutcome::Rejected,
             }
         } else {
             None
@@ -309,11 +328,18 @@ impl Director {
         let base_gain = db_to_gain(cue.gain_db);
         let voice = Voice {
             id: VoiceId(self.next_voice),
+            key: event.key.clone(),
             cue: cue_index,
             priority,
             seq: self.next_seq,
             bus: cue.bus,
             entity: event.entity,
+            looping,
+            stop_fade_ms: if looping {
+                cue.fade_ms
+            } else {
+                self.config.stop_fade_ms
+            },
             position,
             spatial: cue.spatial,
             base_gain,
@@ -333,12 +359,11 @@ impl Director {
             gain: voice.gain,
             pan: voice.pan,
             rate,
+            looping,
         });
+        let id = voice.id;
         self.voices.push(voice);
-        TriggerOutcome::Started {
-            voice: voice.id,
-            stolen,
-        }
+        TriggerOutcome::Started { voice: id, stolen }
     }
 
     /// Moves the listener and re-spatialises every positional voice.
@@ -362,37 +387,41 @@ impl Director {
         self.respatialize(|voice| voice.entity == Some(entity));
     }
 
-    /// Entity removed: stop (with a short fade) everything it is playing.
+    /// Entity removed: fade out everything it is playing, loops included.
     pub fn stop_entity(&mut self, entity: EntityId) {
         self.entity_positions.remove(&entity);
-        let fade_ms = self.config.stop_fade_ms;
+        self.stop_voices(|voice| voice.entity == Some(entity));
+    }
+
+    /// Fades out the voice started with this cue key; the way to end a loop. A loop's key can
+    /// start it again afterwards. Unknown and empty keys do nothing.
+    pub fn stop_key(&mut self, key: &str) {
+        if !key.is_empty() {
+            self.stop_voices(|voice| voice.key == key);
+        }
+    }
+
+    fn stop_voices(&mut self, matches: impl Fn(&Voice) -> bool) {
         let commands = &mut self.commands;
         self.voices.retain(|voice| {
-            let keep = voice.entity != Some(entity);
-            if !keep {
+            let stop = matches(voice);
+            if stop {
                 commands.push(Command::Stop {
                     voice: voice.id,
-                    fade_ms,
+                    fade_ms: voice.stop_fade_ms,
                 });
             }
-            keep
+            !stop
         });
     }
 
-    /// Session replace, seek or reconnect: stops every voice and clears cooldowns and entity
-    /// positions. Seen cue keys are kept so a replayed history stays silent; call
-    /// [`Director::forget_cue_keys`] for a genuinely new session.
+    /// Session replace, seek or reconnect: stops every one-shot and clears cooldowns and
+    /// entity positions. Loops keep playing; end those the new session does not want with
+    /// [`Director::stop_key`] or [`Director::stop_entity`]. Seen cue keys are kept so a
+    /// replayed history stays silent; call [`Director::forget_cue_keys`] for a genuinely new
+    /// session.
     pub fn reset(&mut self) {
-        let fade_ms = self.config.stop_fade_ms;
-        self.commands.extend(
-            self.voices
-                .drain(..)
-                .map(|voice| Command::Stop {
-                    voice: voice.id,
-                    fade_ms,
-                })
-                .collect::<Vec<_>>(),
-        );
+        self.stop_voices(|voice| !voice.looping);
         self.entity_positions.clear();
         for state in &mut self.cue_state {
             state.last_start_ms = None;
@@ -426,8 +455,9 @@ impl Director {
         self.apply_settings(settings);
     }
 
-    /// Hidden tab or minimised window. While suspended, triggers are dropped (their keys
-    /// still count as seen, so stale cues never play late).
+    /// Hidden tab or minimised window. Playing voices pause and resume. While suspended,
+    /// one-shot triggers are dropped (their keys still count as seen, so stale cues never
+    /// play late); loops start paused and are heard on resume.
     pub fn set_suspended(&mut self, suspended: bool) {
         if self.suspended != suspended {
             self.suspended = suspended;
@@ -485,10 +515,16 @@ impl Director {
             .map(|(index, _)| index)
     }
 
-    fn oldest_lowest_priority(&self) -> Option<usize> {
+    /// The lowest-priority, then oldest voice a newcomer may replace. A one-shot replaces a
+    /// loop only with a strictly higher priority: the loop would not come back.
+    fn stealable(&self, priority: u8, looping: bool) -> Option<usize> {
         self.voices
             .iter()
             .enumerate()
+            .filter(|(_, voice)| {
+                voice.priority < priority
+                    || (voice.priority == priority && (looping || !voice.looping))
+            })
             .min_by_key(|(_, voice)| (voice.priority, voice.seq))
             .map(|(index, _)| index)
     }

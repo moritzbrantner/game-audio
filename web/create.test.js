@@ -10,7 +10,10 @@ const built = existsSync(new URL("./pkg/game_audio_wasm_bg.wasm", import.meta.ur
 
 const manifest = {
   clips: [{ id: "c", source: { tone: { frequency_hz: 440, duration_ms: 10 } } }],
-  cues: [{ kind: "hit", clips: ["c"], max_voices: 8 }],
+  cues: [
+    { kind: "hit", clips: ["c"], max_voices: 8 },
+    { kind: "bed", clips: ["c"], bus: "ambience", loop: true, fade_ms: 800 },
+  ],
 };
 const options = () => ({
   manifest,
@@ -26,7 +29,9 @@ class FakeParam {
   cancelScheduledValues() {}
   setValueAtTime() {}
   linearRampToValueAtTime() {}
-  setTargetAtTime() {}
+  setTargetAtTime(value) {
+    this.target = value;
+  }
 }
 
 class FakeNode {
@@ -41,7 +46,9 @@ class FakeNode {
   start() {
     contexts.at(-1).started.push(this);
   }
-  stop() {}
+  stop(when) {
+    this.stoppedAt = when;
+  }
 }
 
 let webAudio = false;
@@ -56,7 +63,11 @@ class FakeAudioContext {
     if (!webAudio) throw new Error("no Web Audio");
     contexts.push(this);
   }
-  createGain = () => new FakeNode();
+  gains = [];
+  createGain = () => {
+    this.gains.push(new FakeNode());
+    return this.gains.at(-1);
+  };
   createStereoPanner = () => new FakeNode();
   createBufferSource = () => new FakeNode();
   createBuffer = () => ({ copyToChannel() {} });
@@ -126,6 +137,39 @@ test.skipIf(!built)("cues before the first gesture never play late in one burst"
   expect(audio.state()).toBe("suspended");
   audio.trigger({ key: "click", kind: "hit" }, 100);
   expect(context.started).toHaveLength(1);
+  audio.dispose();
+});
+
+test.skipIf(!built)("a loop asked for before the first gesture starts with it and fades out on stopKey", async () => {
+  const { audio, gestureTarget, context } = await createWithWebAudio();
+  audio.trigger({ key: "bed:park", kind: "bed" }, 0);
+  audio.trigger({ key: "bed:left", kind: "bed" }, 0);
+  audio.pump();
+  expect(context.started).toHaveLength(0);
+  expect(audio.trigger({ key: "bed:park", kind: "bed" }, 1)).toBe("duplicate");
+  audio.stopKey("bed:left");
+
+  gestureTarget.dispatchEvent(new Event("pointerdown"));
+  audio.pump();
+  expect(context.started).toHaveLength(1);
+  expect(context.started[0].loop).toBe(true);
+  audio.reset();
+  expect(audio.activeVoices()).toBe(1);
+
+  audio.stopKey("bed:park");
+  expect(context.started[0].stoppedAt).toBeCloseTo(0.8);
+  expect(audio.activeVoices()).toBe(0);
+  expect(audio.trigger({ key: "bed:park", kind: "bed" }, 2)).toBe("started");
+  expect(context.started).toHaveLength(2);
+  audio.dispose();
+});
+
+test.skipIf(!built)("ambience and music volumes set their own bus gains", async () => {
+  const { audio, context } = await createWithWebAudio();
+  audio.applySettings({ ambience: 0.5, music: 0 });
+  expect(audio.applySetting("audio.music_volume", 100, true)).toBe(true);
+  const targets = context.gains.map((node) => node.gain.target).filter((t) => t !== undefined);
+  expect(targets).toEqual([0.25, 1]);
   audio.dispose();
 });
 

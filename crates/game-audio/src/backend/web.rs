@@ -1,10 +1,11 @@
 //! Browser backend: the Web Audio API through `web-sys`.
 //!
-//! One `AudioContext`; each bus is a `GainNode` (`effects`/`ui` → `master` → destination);
+//! One `AudioContext`; each bus is a `GainNode` (every other bus → `master` → destination);
 //! each voice is `AudioBufferSourceNode → GainNode → StereoPannerNode → bus`. Mixing runs on
 //! the browser's audio rendering thread, not the main thread.
 //!
-//! The context starts suspended until a user gesture calls [`WebAudioBackend::unlock`]. If
+//! The context starts suspended until a user gesture calls [`WebAudioBackend::unlock`].
+//! One-shots before that are dropped; loops wait for it (and for their clip to load). If
 //! Web Audio is missing or blocked the backend stays silent and every command is a no-op.
 
 use std::cell::RefCell;
@@ -51,13 +52,28 @@ struct WebVoice {
     _on_ended: Closure<dyn FnMut()>,
 }
 
+#[derive(Clone, Copy)]
+struct VoiceStart {
+    clip: ClipId,
+    bus: Bus,
+    gain: f32,
+    pan: f32,
+    rate: f32,
+    looping: bool,
+}
+
 struct Inner {
     context: AudioContext,
     master: GainNode,
     effects: GainNode,
     ui: GainNode,
-    clips: Rc<RefCell<HashMap<ClipId, AudioBuffer>>>,
+    ambience: GainNode,
+    music: GainNode,
+    /// Settled clips: `None` failed to load, a missing entry is still loading.
+    clips: Rc<RefCell<HashMap<ClipId, Option<AudioBuffer>>>>,
     voices: HashMap<VoiceId, WebVoice>,
+    /// Loops asked for before the first gesture or before their clip arrived.
+    waiting: HashMap<VoiceId, VoiceStart>,
     ended: Rc<RefCell<Vec<VoiceId>>>,
     finished: Vec<VoiceId>,
     errors: Rc<RefCell<Vec<String>>>,
@@ -139,16 +155,22 @@ impl Inner {
         let master = context.create_gain()?;
         let effects = context.create_gain()?;
         let ui = context.create_gain()?;
+        let ambience = context.create_gain()?;
+        let music = context.create_gain()?;
         master.connect_with_audio_node(&context.destination())?;
-        effects.connect_with_audio_node(&master)?;
-        ui.connect_with_audio_node(&master)?;
+        for bus in [&effects, &ui, &ambience, &music] {
+            bus.connect_with_audio_node(&master)?;
+        }
         Ok(Self {
             context,
             master,
             effects,
             ui,
+            ambience,
+            music,
             clips: Rc::default(),
             voices: HashMap::new(),
+            waiting: HashMap::new(),
             ended: Rc::default(),
             finished: Vec::new(),
             errors: Rc::default(),
@@ -163,6 +185,8 @@ impl Inner {
             Bus::Master => &self.master,
             Bus::Effects => &self.effects,
             Bus::Ui => &self.ui,
+            Bus::Ambience => &self.ambience,
+            Bus::Music => &self.music,
         }
     }
 
@@ -178,12 +202,10 @@ impl Inner {
                         buffer.copy_to_channel(&samples, 0)?;
                         Ok(buffer)
                     });
-                match buffer {
-                    Ok(buffer) => {
-                        self.clips.borrow_mut().insert(clip, buffer);
-                    }
-                    Err(error) => self.errors.borrow_mut().push(describe(&error)),
-                }
+                let buffer = buffer
+                    .map_err(|error| self.errors.borrow_mut().push(describe(&error)))
+                    .ok();
+                self.clips.borrow_mut().insert(clip, buffer);
             }
             ClipSource::Url(url) => {
                 let url = if is_absolute(&url) {
@@ -195,47 +217,65 @@ impl Inner {
                 let clips = self.clips.clone();
                 let errors = self.errors.clone();
                 spawn_local(async move {
-                    match fetch_and_decode(&context, &url).await {
-                        Ok(buffer) => {
-                            clips.borrow_mut().insert(clip, buffer);
-                        }
-                        Err(error) => errors
-                            .borrow_mut()
-                            .push(format!("{url}: {}", describe(&error))),
-                    }
+                    let buffer = fetch_and_decode(&context, &url)
+                        .await
+                        .map_err(|error| {
+                            let error = format!("{url}: {}", describe(&error));
+                            errors.borrow_mut().push(error);
+                        })
+                        .ok();
+                    clips.borrow_mut().insert(clip, buffer);
                 });
             }
         }
     }
 
-    fn start(
-        &mut self,
-        voice: VoiceId,
-        clip: ClipId,
-        bus: Bus,
-        gain: f32,
-        pan: f32,
-        rate: f32,
-    ) -> Result<(), JsValue> {
+    fn is_unlocked(&self) -> bool {
+        self.unlocked || self.context.state() == AudioContextState::Running
+    }
+
+    /// Starts the waiting loops whose clip has settled, once the context may play.
+    fn start_waiting(&mut self) {
+        if self.waiting.is_empty() || !self.is_unlocked() {
+            return;
+        }
+        let clips = self.clips.clone();
+        let settled: Vec<_> = self
+            .waiting
+            .extract_if(|_, start| clips.borrow().contains_key(&start.clip))
+            .collect();
+        for (voice, start) in settled {
+            self.start_or_finish(voice, start);
+        }
+    }
+
+    fn start_or_finish(&mut self, voice: VoiceId, start: VoiceStart) {
+        if self.start(voice, start).is_err() {
+            self.finished.push(voice);
+        }
+    }
+
+    fn start(&mut self, voice: VoiceId, start: VoiceStart) -> Result<(), JsValue> {
         // Time stands still in a locked context: everything started in it would play at once
         // on the first gesture, long after its cue.
-        if !self.unlocked && self.context.state() != AudioContextState::Running {
+        if !self.is_unlocked() {
             return Err(JsValue::from_str("waiting for a user gesture"));
         }
-        let Some(buffer) = self.clips.borrow().get(&clip).cloned() else {
+        let Some(buffer) = self.clips.borrow().get(&start.clip).cloned().flatten() else {
             return Err(JsValue::from_str("clip not loaded"));
         };
         let context = &self.context;
         let source = context.create_buffer_source()?;
         source.set_buffer(Some(&buffer));
-        source.playback_rate().set_value(rate);
+        source.set_loop(start.looping);
+        source.playback_rate().set_value(start.rate);
         let gain_node = context.create_gain()?;
-        gain_node.gain().set_value(gain);
+        gain_node.gain().set_value(start.gain);
         let pan_node = context.create_stereo_panner()?;
-        pan_node.pan().set_value(pan);
+        pan_node.pan().set_value(start.pan);
         source.connect_with_audio_node(&gain_node)?;
         gain_node.connect_with_audio_node(&pan_node)?;
-        pan_node.connect_with_audio_node(self.bus(bus))?;
+        pan_node.connect_with_audio_node(self.bus(start.bus))?;
         let ended = self.ended.clone();
         let on_ended = Closure::<dyn FnMut()>::new(move || ended.borrow_mut().push(voice));
         scheduled(&source).set_onended(Some(on_ended.as_ref().unchecked_ref::<Function>()));
@@ -253,6 +293,9 @@ impl Inner {
     }
 
     fn stop(&mut self, voice: VoiceId, fade_ms: u32) {
+        if self.waiting.remove(&voice).is_some() {
+            return;
+        }
         // Keep the voice (and its onended closure) until the browser reports it ended.
         let Some(entry) = self.voices.get(&voice) else {
             return;
@@ -294,13 +337,28 @@ impl Backend for WebAudioBackend {
                 gain,
                 pan,
                 rate,
+                looping,
             } => {
-                if inner.start(voice, clip, bus, gain, pan, rate).is_err() {
-                    inner.finished.push(voice);
+                let start = VoiceStart {
+                    clip,
+                    bus,
+                    gain,
+                    pan,
+                    rate,
+                    looping,
+                };
+                if looping {
+                    inner.waiting.insert(voice, start);
+                    inner.start_waiting();
+                } else {
+                    inner.start_or_finish(voice, start);
                 }
             }
             Command::Update { voice, gain, pan } => {
-                if let Some(entry) = inner.voices.get(&voice) {
+                if let Some(start) = inner.waiting.get_mut(&voice) {
+                    start.gain = gain;
+                    start.pan = pan;
+                } else if let Some(entry) = inner.voices.get(&voice) {
                     inner.ramp(&entry.gain.gain(), gain, 20);
                     inner.ramp(&entry.pan.pan(), pan, 20);
                 }
@@ -324,6 +382,7 @@ impl Backend for WebAudioBackend {
         let Some(inner) = &mut self.inner else {
             return std::mem::take(&mut self.silent_finished);
         };
+        inner.start_waiting();
         let ended: Vec<VoiceId> = inner.ended.borrow_mut().drain(..).collect();
         for voice in &ended {
             if let Some(entry) = inner.voices.remove(voice) {

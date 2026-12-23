@@ -4,7 +4,8 @@
 //!
 //! You should hear: a UI click, a hit that pans left → right as its source circles the
 //! listener and fades with distance, a rapid burst trimmed by the cooldown and voice cap,
-//! a falling "hurt" sweep, then the same pickup at three volume settings and once muted.
+//! a falling "hurt" sweep, a surf loop that pauses, resumes and fades out, then the same
+//! pickup at three volume settings and once muted.
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -21,7 +22,8 @@ const MANIFEST: &str = r#"{
     { "id": "hit-b", "source": { "tone": { "frequency_hz": 247, "end_frequency_hz": 150, "duration_ms": 140, "waveform": "saw" } } },
     { "id": "hurt", "source": { "tone": { "frequency_hz": 660, "end_frequency_hz": 220, "duration_ms": 300, "waveform": "triangle" } } },
     { "id": "pickup", "source": { "tone": { "frequency_hz": 880, "end_frequency_hz": 1320, "duration_ms": 120 } } },
-    { "id": "whoosh", "source": { "tone": { "frequency_hz": 1, "duration_ms": 90, "waveform": "noise", "amplitude": 0.2 } } }
+    { "id": "whoosh", "source": { "tone": { "frequency_hz": 1, "duration_ms": 90, "waveform": "noise", "amplitude": 0.2 } } },
+    { "id": "surf", "source": { "tone": { "frequency_hz": 1, "duration_ms": 400, "waveform": "noise", "amplitude": 0.15 } } }
   ],
   "cues": [
     { "kind": "ui.click", "clips": ["click"], "bus": "ui", "priority": 90 },
@@ -29,7 +31,8 @@ const MANIFEST: &str = r#"{
       "cooldown_ms": 60, "pitch_jitter": 0.06, "spatial": true },
     { "kind": "combat.whiff", "clips": ["whoosh"], "priority": 20, "max_voices": 2, "spatial": true },
     { "kind": "player.hurt", "clips": ["hurt"], "priority": 80, "max_voices": 1 },
-    { "kind": "loot.pickup", "clips": ["pickup"], "bus": "ui" }
+    { "kind": "loot.pickup", "clips": ["pickup"], "bus": "ui" },
+    { "kind": "bed.surf", "clips": ["surf"], "bus": "ambience", "loop": true, "fade_ms": 1000 }
   ]
 }"#;
 
@@ -85,6 +88,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     cue(&mut director, "player.hurt", None);
     wait(&mut director, &mut backend, 500);
+
+    println!("-- a 400 ms surf loop: 1.2 s, paused for 0.5 s, 0.8 s more, then a 1 s fade-out");
+    let surf = CueEvent::new("bed:surf", "bed.surf");
+    director.trigger(&surf, now());
+    wait(&mut director, &mut backend, 1200);
+    director.set_suspended(true);
+    wait(&mut director, &mut backend, 500);
+    director.set_suspended(false);
+    wait(&mut director, &mut backend, 800);
+    assert_eq!(director.active_voices(), 1, "the loop outlives its clip");
+    director.stop_key("bed:surf");
+    wait(&mut director, &mut backend, 1200);
 
     println!("-- pickup at UI volume 1.0, 0.6, 0.3, then muted");
     for (ui, muted) in [(1.0, false), (0.6, false), (0.3, false), (1.0, true)] {
