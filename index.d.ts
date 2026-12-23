@@ -15,7 +15,11 @@ export type TriggerOutcome =
 
 /** A presentation cue. Extra fields (tick, order, target, ...) are ignored. */
 export interface CueEvent {
-  /** Stable gameplay identity; a key is sounded at most once. Empty keys are never deduplicated. */
+  /**
+   * Stable gameplay identity; a key is sounded at most once. Empty keys are never deduplicated.
+   * For a looping cue the key is the loop's handle: a duplicate only while that loop plays, and
+   * `stopKey` ends it.
+   */
   key: string;
   /** Cue kind from the manifest, e.g. "combat.hit". */
   kind: string;
@@ -24,10 +28,13 @@ export interface CueEvent {
   position?: [number, number, number] | null;
 }
 
+/** Volume sliders in 0..=1. Missing fields fall back to 1 (and unmuted). */
 export interface AudioSettings {
   master?: number;
   effects?: number;
   ui?: number;
+  ambience?: number;
+  music?: number;
   muted?: boolean;
 }
 
@@ -62,9 +69,11 @@ export interface GameAudioHandle {
   /** Listener position and the world direction of the listener's right ear. */
   setListener(position: Vec3, right: Vec3): void;
   setEntityPosition(entity: number, position: Vec3): void;
-  /** Entity removed: fade out its voices. */
+  /** Entity removed: fade out its voices, loops included. */
   stopEntity(entity: number): void;
-  /** Session replace / seek / reconnect. Seen cue keys are kept. */
+  /** Fades out the voice started with this cue key; the way to end a loop. */
+  stopKey(key: string): void;
+  /** Session replace / seek / reconnect: stops one-shots, keeps loops and seen cue keys. */
   reset(): void;
   forgetCueKeys(): void;
   applySettings(settings: AudioSettings): void;

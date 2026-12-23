@@ -96,6 +96,7 @@ export function wrapGameAudio(audio, options = {}) {
     setEntityPosition: (entity, position) =>
       guard(undefined, (a) => a.setEntityPosition(entity, position)),
     stopEntity: (entity) => guard(undefined, (a) => a.stopEntity(entity)),
+    stopKey: (key) => guard(undefined, (a) => a.stopKey(key)),
     reset: () => guard(undefined, (a) => a.reset()),
     forgetCueKeys: () => guard(undefined, (a) => a.forgetCueKeys()),
     applySettings: (settings) => guard(undefined, (a) => a.applySettings(settings)),

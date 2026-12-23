@@ -34,7 +34,8 @@ export class GameAudio {
         return ret !== 0;
     }
     /**
-     * `{ master, effects, ui, muted }`, volumes in 0..=1; missing fields default.
+     * `{ master, effects, ui, ambience, music, muted }`, volumes in 0..=1; missing
+     * fields default.
      * @param {any} settings
      */
     applySettings(settings) {
@@ -96,7 +97,7 @@ export class GameAudio {
         wasm.gameaudio_pump(this.__wbg_ptr);
     }
     /**
-     * Session replace / seek / reconnect. Seen cue keys are kept.
+     * Session replace / seek / reconnect: stops one-shots, keeps loops and seen cue keys.
      */
     reset() {
         wasm.gameaudio_reset(this.__wbg_ptr);
@@ -190,6 +191,15 @@ export class GameAudio {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
+    }
+    /**
+     * Fades out the voice started with this cue key; the way to end a loop.
+     * @param {string} key
+     */
+    stopKey(key) {
+        const ptr0 = passStringToWasm0(key, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.gameaudio_stopKey(this.__wbg_ptr, ptr0, len0);
     }
     /**
      * Clip load errors since the last call.
@@ -563,6 +573,9 @@ function __wbg_get_imports() {
         __wbg_set_buffer_beed412be951c2c1: function(arg0, arg1) {
             arg0.buffer = arg1;
         },
+        __wbg_set_loop_81ca262763aa495b: function(arg0, arg1) {
+            arg0.loop = arg1 !== 0;
+        },
         __wbg_set_onended_fcb523e09350ae88: function(arg0, arg1) {
             arg0.onended = arg1;
         },
@@ -620,13 +633,13 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 84, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_869);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 86, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_887);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 26, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_347);
+            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_360);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
@@ -655,14 +668,14 @@ function __wbg_get_imports() {
 }
 
 const lAudioContext = (typeof AudioContext !== 'undefined' ? AudioContext : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : undefined));
-function __wasm_bindgen_func_elem_347(arg0, arg1) {
-    wasm.__wasm_bindgen_func_elem_347(arg0, arg1);
+function __wasm_bindgen_func_elem_360(arg0, arg1) {
+    wasm.__wasm_bindgen_func_elem_360(arg0, arg1);
 }
 
-function __wasm_bindgen_func_elem_869(arg0, arg1, arg2) {
+function __wasm_bindgen_func_elem_887(arg0, arg1, arg2) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-        wasm.__wasm_bindgen_func_elem_869(retptr, arg0, arg1, arg2);
+        wasm.__wasm_bindgen_func_elem_887(retptr, arg0, arg1, arg2);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         if (r1) {

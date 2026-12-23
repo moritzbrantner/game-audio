@@ -11,7 +11,8 @@ export class GameAudio {
      */
     applySetting(id: string, value: any, percent: boolean): boolean;
     /**
-     * `{ master, effects, ui, muted }`, volumes in 0..=1; missing fields default.
+     * `{ master, effects, ui, ambience, music, muted }`, volumes in 0..=1; missing
+     * fields default.
      */
     applySettings(settings: any): void;
     forgetCueKeys(): void;
@@ -26,7 +27,7 @@ export class GameAudio {
      */
     pump(): void;
     /**
-     * Session replace / seek / reconnect. Seen cue keys are kept.
+     * Session replace / seek / reconnect: stops one-shots, keeps loops and seen cue keys.
      */
     reset(): void;
     setEntityPosition(id: number, position: Float32Array | number[]): void;
@@ -37,6 +38,10 @@ export class GameAudio {
      */
     state(): string;
     stopEntity(id: number): void;
+    /**
+     * Fades out the voice started with this cue key; the way to end a loop.
+     */
+    stopKey(key: string): void;
     /**
      * Clip load errors since the last call.
      */
@@ -69,11 +74,12 @@ export interface InitOutput {
     readonly gameaudio_setSuspended: (a: number, b: number) => void;
     readonly gameaudio_state: (a: number, b: number) => void;
     readonly gameaudio_stopEntity: (a: number, b: number, c: number) => void;
+    readonly gameaudio_stopKey: (a: number, b: number, c: number) => void;
     readonly gameaudio_takeErrors: (a: number, b: number) => void;
     readonly gameaudio_trigger: (a: number, b: number, c: any, d: number) => void;
     readonly gameaudio_unlock: (a: number) => void;
-    readonly __wasm_bindgen_func_elem_869: (a: number, b: number, c: number, d: any) => void;
-    readonly __wasm_bindgen_func_elem_347: (a: number, b: number) => void;
+    readonly __wasm_bindgen_func_elem_887: (a: number, b: number, c: number, d: any) => void;
+    readonly __wasm_bindgen_func_elem_360: (a: number, b: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
